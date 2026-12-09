@@ -1,0 +1,92 @@
+services:
+  # ============================================================================
+  # MySQL 8 Service - Cấu hình tối ưu tài nguyên tối đa (Memory limit 256M)
+  # ============================================================================
+  mysql:
+    image: mysql:8.0-oracle
+    container_name: realtime-chat-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-realtime_chat}
+      MYSQL_USER: ${DB_USERNAME:-chat_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-chat_password_secure}
+      MYSQL_ROOT_PASSWORD: root_password_secure
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=64M
+      - --max-connections=50
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "${DB_USERNAME:-chat_user}", "-p${DB_PASSWORD:-chat_password_secure}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # Backend Spring Boot 3 Service - Giới hạn RAM 384M
+  # ============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: realtime-chat-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-realtime_chat}
+      DB_USERNAME: ${DB_USERNAME:-chat_user}
+      DB_PASSWORD: ${DB_PASSWORD:-chat_password_secure}
+      JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      BACKEND_PORT: 8080
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: '1.0'
+
+  # ============================================================================
+  # Frontend React Service - Nginx tĩnh siêu nhẹ (Giới hạn RAM 64M)
+  # ============================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: realtime-chat-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: '0.5'
+
+volumes:
+  mysql_data:
+    driver: local
